@@ -26,7 +26,7 @@ python -m http.server 8000 --bind 127.0.0.1
 
 ## 验证
 
-在仓库根目录运行 `node --test`（Node.js 24）。合成测试独立校验 APNG 块顺序、CRC、序号、循环、时长、解压像素与部分边界。
+在仓库根目录运行 `node --test`（推荐 Node.js 24）。GitHub Actions 在 Ubuntu 和 Windows 上分别使用 Node.js 22、24 运行编码测试，浏览器测试单独在本地执行。合成测试独立校验 APNG 块顺序、CRC、序号、循环、时长、解压像素与部分边界。
 
 可选的浏览器测试需要 Python 3、Pillow、Playwright 和 PATH 中的 chromium 或 Playwright 自带的 Chromium。运行 `python tests/browser.py`，脚本启动临时回环服务，页面加载后模拟断网，用合成文件验证三种视口的编辑与下载，并用 Pillow 和 zipfile 检查导出。测试依赖无需随网页部署。
 
