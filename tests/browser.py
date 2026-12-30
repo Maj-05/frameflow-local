@@ -1,4 +1,5 @@
 """Run from repository root with Pillow, Playwright and Chromium installed."""
+import zlib
 import io
 import shutil
 import tempfile
@@ -68,6 +69,65 @@ def exercise(page, root):
         assert z.namelist() == ['frame-001.png','frame-002.png']
         for name,n in zip(z.namelist(), [2,10]):
             verify(Image.open(io.BytesIO(z.read(name))),n)
+    assert not page.is_checked('#circle')
+    for w,h in [(15,15),(22,15),(15,22)]:
+        inputs,expected = [],[]
+        for i,color in enumerate([(255,0,0,255),(0,255,0,128)]):
+            original = Image.new('RGBA',(w,h),color)
+            buf = io.BytesIO()
+            original.save(buf,'PNG')
+            inputs.append(dict(name=f'{i}.png',mimeType='image/png',buffer=buf.getvalue()))
+            ref = Image.new('RGBA',(w,h))
+            for y in range(h):
+                for x in range(w):
+                    hits = sum((x+(a+.5)/8-w/2)**2+(y+(b+.5)/8-h/2)**2 <= (min(w,h)/2)**2
+                               for a in range(8) for b in range(8))
+                    alpha = int(color[3]*hits/64+.5)
+                    if alpha:
+                        ref.putpixel((x,y),(*color[:3],alpha))
+            assert ref.getpixel((0,0))[3] == 0 and ref.getpixel((w//2,h//2)) == color
+            assert any(0 < a < color[3] for a in ref.getchannel('A').tobytes())
+            expected.append(ref.tobytes())
+        choose(inputs)
+        page.fill('#delay','179')
+        page.press('#delay','Tab')
+        page.press('#circle','Space')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        for i in range(2):
+            if i:
+                click('next')
+            for canvas in ['#screen','.active canvas']:
+                pixels = page.locator(canvas).evaluate(
+                    "c=>Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data)")
+                assert bytes(pixels) == expected[i]
+            with Image.open(download('single')) as single:
+                assert single.size == (w,h) and single.tobytes() == expected[i]
+        path = download('animation')
+        raw = path.read_bytes()
+        pos = 8
+        while pos < len(raw):
+            end = pos+8+int.from_bytes(raw[pos:pos+4],'big')
+            assert zlib.crc32(raw[pos+4:end]) == int.from_bytes(raw[end:end+4],'big')
+            pos = end+4
+        assert pos == len(raw)
+        with Image.open(path) as anim:
+            assert anim.size == (w,h) and anim.n_frames == 2 and anim.info['loop'] == 1
+            for i in range(2):
+                anim.seek(i)
+                assert anim.info['duration'] == [179,100][i]
+                assert anim.tobytes() == expected[i]
+        archive = download('batch')
+        assert f'· {archive.stat().st_size} 字节' in page.inner_text('#status')
+        assert str(archive.stat().st_size) in page.inner_text('#zipSize')
+        with zipfile.ZipFile(archive) as z:
+            assert z.testzip() is None and len(z.namelist()) == 2
+            for i,name in enumerate(z.namelist()):
+                with Image.open(io.BytesIO(z.read(name))) as image:
+                    assert image.size == (w,h) and image.tobytes() == expected[i]
+        click('circle')
+        with Image.open(download('single')) as restored:
+            assert restored.tobytes() == original.tobytes()
+
 
 with ThreadingHTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler) as server, tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
     threading.Thread(target=server.serve_forever,daemon=True).start()
