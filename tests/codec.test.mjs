@@ -1,0 +1,47 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {inflateSync,crc32} from 'node:zlib'
+import {png,inspect,bounds} from '../codec.mjs'
+
+const frames=[20,147,5000].map((ms,i)=>({ms,image:{
+  width:2,height:1,data:Uint8Array.of(i,7,19,255,0,0,0,i*100)
+}}))
+test('bounds and static input',async()=>{
+  for(const args of [[0,1,1],[2049,1,1],[1000,1000,13],[1,1,61]]) assert.throws(()=>bounds(...args))
+  bounds(400,500,60)
+  for(const ms of [1,20.5,5001]) await assert.rejects(png([{...frames[0],ms}]))
+  const data=new Uint8Array(await (await png(frames.slice(0,1))).arrayBuffer())
+  assert.deepEqual(inspect(data,1),[2,1])
+  data[41]^=1
+  assert.throws(()=>inspect(data,1))
+})
+for(const loop of [true,false]) test('APNG chunks, timing and RGBA, loop='+loop,async()=>{
+  const b=Buffer.from(await (await png(frames,loop)).arrayBuffer())
+  assert.throws(()=>inspect(b,1))
+  assert.equal(b.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+  let seq=0,frame=0,pos=8
+  const names=[]
+  while(pos<b.length){
+    const len=b.readUInt32BE(pos)
+    const name=b.toString('ascii',pos+4,pos+8)
+    names.push(name)
+    const d=b.subarray(pos+8,pos+8+len)
+    assert.equal(crc32(b.subarray(pos+4,pos+8+len)),b.readUInt32BE(pos+8+len))
+    if(name==='acTL'){
+      assert.equal(d.readUInt32BE(),3)
+      assert.equal(d.readUInt32BE(4),loop?0:1)
+    }
+    if(['fcTL','fdAT'].includes(name)) assert.equal(d.readUInt32BE(),seq++)
+    if(name==='fcTL'){
+      assert.equal(d.readUInt16BE(20),frames[frame].ms)
+      assert.equal(d.readUInt16BE(22),1000)
+      assert.equal(d.readUInt16BE(24),0)
+    }
+    if(['IDAT','fdAT'].includes(name)){
+      assert.deepEqual([...inflateSync(d.subarray(frame?4:0))],[0,...frames[frame++].image.data])
+    }
+    pos+=len+12
+  }
+  assert.deepEqual(names,'IHDR acTL fcTL IDAT fcTL fdAT fcTL fdAT IEND'.split(' '))
+  assert.equal(pos,b.length)
+})
