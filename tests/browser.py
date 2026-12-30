@@ -129,6 +129,87 @@ def exercise(page, root):
             assert restored.tobytes() == original.tobytes()
 
 
+    def edit(field,value):
+        page.fill('#'+field,str(value))
+        page.press('#'+field,'Tab')
+
+    choose([fixture(10),fixture(2)])
+    edit('delay',460)
+    page.get_by_label('下移 第 1 帧').click()
+    edit('defaultDelay',220)
+    assert page.inner_text('#total') == '2 帧 · 680 ms'
+    for field,value,old in [('delay',20.5,'460'),('defaultDelay',5001,'220'),('delay','','460')]:
+        edit(field,value)
+        assert page.input_value('#'+field) == old
+        assert '恢复原值' in page.inner_text('#status')
+    click('resetDelay')
+    assert page.input_value('#delay') == '220'
+    edit('defaultDelay',240)
+    assert page.input_value('#delay') == '240'
+    edit('delay',460)
+    with Image.open(download('animation')) as anim:
+        for i,n in enumerate([10,2]):
+            anim.seek(i)
+            assert anim.info['duration'] == [240,460][i]
+            verify(anim,n)
+    with zipfile.ZipFile(download('batch')) as archive:
+        for i,n in enumerate([10,2]):
+            verify(Image.open(io.BytesIO(archive.read(f'frame-{i+1:03}.png'))),n)
+
+    # Observe the rendered timeline with the native clock before testing exact boundaries.
+    page.evaluate("""() => {
+      window.changes = []
+      const observer = new MutationObserver(() => changes.push([
+        document.querySelector('#position').textContent,
+        document.querySelector('#play').textContent, performance.now()
+      ]))
+      for (const id of ['#position','#play'])
+        observer.observe(document.querySelector(id), {childList:true})
+    }""")
+    page.press('#play','Enter')
+    expect(page.locator('#play')).to_have_text('播放')
+    events = page.evaluate('window.changes')
+    assert [row[:2] for row in events] == [['01 / 2','暂停'],['02 / 2','暂停'],['02 / 2','播放']],events
+    assert abs(events[1][2]-events[0][2]-240) < 100, events
+    assert abs(events[2][2]-events[0][2]-700) < 120, events
+    print('Native timeline (ms)', [round(e[2]-events[0][2]) for e in events])
+    page.press('#play','Enter')
+    choose([dict(fixture(1),buffer=b'bad')])
+    assert '失败' in page.inner_text('#status')
+    assert page.inner_text('#play') == '暂停'
+    expect(page.locator('#play')).to_have_text('播放')
+    assert page.inner_text('#total') == '2 帧 · 700 ms'
+
+    # Advance only the browser clock to exercise boundaries without wall-clock jitter.
+    from datetime import datetime, timezone, timedelta
+    start = datetime(2026,1,1,tzinfo=timezone.utc)
+    page.clock.install(time=start)
+    page.clock.pause_at(start+timedelta(seconds=60))
+    def play():
+        page.press('#play','Enter')
+    def advance(ms,position,label):
+        page.clock.run_for(ms)
+        assert page.inner_text('#position') == f'0{position} / 2'
+        assert page.inner_text('#play') == label
+    play()
+    advance(130,1,'暂停')
+    play()
+    advance(700,1,'继续')
+    play()
+    advance(109,1,'暂停')
+    advance(1,2,'暂停')
+    advance(300,2,'暂停')
+    play()
+    advance(700,2,'继续')
+    play()
+    advance(159,2,'暂停')
+    advance(1,2,'播放')
+    page.press('#loop','Space')
+    play()
+    advance(700,1,'暂停')
+    play()
+    page.clock.resume()
+
 with ThreadingHTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler) as server, tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     browser = pw.chromium.launch(executable_path=shutil.which('chromium'))

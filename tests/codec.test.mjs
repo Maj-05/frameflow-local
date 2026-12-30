@@ -60,3 +60,17 @@ for(const [w,h] of [[17,17],[26,17],[17,26]]) test('circle '+w+'x'+h,()=>{
     assert.equal(result[4*i+3],mask[i]*2)
   }
 })
+
+import {setDefault,setFrame} from '../timing.mjs'
+test('custom timing follows reorder, survives matching defaults and resets',async()=>{
+  const list=frames.map(f=>({...f}))
+  setDefault(list,100)
+  setFrame(list[1],320,100)
+  setDefault(list,320)
+  list.unshift(list.splice(1,1)[0])
+  setDefault(list,70)
+  assert.deepEqual(list.map(f=>f.ms),[320,70,70])
+  setFrame(list[0],null,70)
+  setDefault(list,112)
+  assert.deepEqual(list.map(f=>f.ms),[112,112,112])
+})
