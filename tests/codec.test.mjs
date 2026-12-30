@@ -45,3 +45,18 @@ for(const loop of [true,false]) test('APNG chunks, timing and RGBA, loop='+loop,
   assert.deepEqual(names,'IHDR acTL fcTL IDAT fcTL fdAT fcTL fdAT IEND'.split(' '))
   assert.equal(pos,b.length)
 })
+
+import {coverage,maskedPixels} from '../circle.mjs'
+for(const [w,h] of [[17,17],[26,17],[17,26]]) test('circle '+w+'x'+h,()=>{
+  const original=new Uint8ClampedArray(w*h*4).fill(128)
+  const mask=coverage(w,h)
+  const result=maskedPixels(original,mask)
+  assert.ok(original.every(x=>x===128))
+  assert.equal(result[3],0)
+  assert.equal(result[(Math.floor(h/2)*w+Math.floor(w/2))*4+3],128)
+  assert.ok(mask.some(x=>x>0&&x<64))
+  for(let i=0;i<mask.length;i++){
+    assert.equal(mask[i],mask[mask.length-i-1])
+    assert.equal(result[4*i+3],mask[i]*2)
+  }
+})
